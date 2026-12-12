@@ -6,7 +6,7 @@ import { setBgColor, applyResolution } from './canvas.js';
 import { advanceBattery } from './battery.js';
 import { drawScene } from './draw/scene.js';
 import { invalidateBadgeCache } from './draw/helpers.js';
-import { getMenuFeedbackState } from './draw/menu.js';
+import { getMenuFeedbackState, invalidateMenuCache } from './draw/menu.js';
 import { presentFrame } from './present.js';
 import { setupInput } from './input.js';
 
@@ -104,6 +104,7 @@ function loop(now) {
 
 document.fonts?.ready?.then(() => {
   invalidateBadgeCache();
+  invalidateMenuCache();
   markDirty();
 });
 

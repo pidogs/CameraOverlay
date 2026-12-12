@@ -30,13 +30,7 @@ export function drawScene() {
   // that colour-manage CSS colours and canvas pixels differently.
   ctx.clearRect(0, 0, LOGICAL_W, LOGICAL_H);
 
-  ctx.shadowColor = 'rgba(0, 0, 0, 0.45)';
-  ctx.shadowBlur = 2.5;
-  ctx.shadowOffsetY = 1;
-
   // --- 1. OUTER CORNER FRAME BRACKETS ---
-  // Drawn as 8 thin non-overlapping rects instead of one 1770x968 path so Canvas2D
-  // shadowBlur doesn't allocate & blur a 3540x1936 offscreen buffer at 4K.
   ctx.fillStyle = hudColor;
   // Top-left
   ctx.fillRect(73, 54, 504, 4);
@@ -191,7 +185,7 @@ export function drawScene() {
   const rawAlpha = isHovered('btn-raw') ? 1 : 0.88;
   drawKnockoutPill(rawBtn.x, rawBtn.y, rawBtn.w, rawBtn.h, 7, format, 30, '#ffffff', rawAlpha);
 
-  // HQ / 4K / HD / SD button (Original Inter font!)
+  // HQ / 4K / HD / SD button
   const hqBtn = {
     id: 'btn-hq',
     x: 1674,
@@ -310,8 +304,6 @@ export function drawScene() {
   ctx.save();
   if (state.isCharging) {
     ctx.globalAlpha = breathe;
-    ctx.shadowColor = 'rgba(46, 230, 107, 0.75)';
-    ctx.shadowBlur = 10;
   } else if (isLow) {
     ctx.globalAlpha = lowPulse;
   }

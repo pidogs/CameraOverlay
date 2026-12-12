@@ -5,6 +5,7 @@ export const MIN_MINUTES = 1;
 export const BLINK_PERIOD_MS = 1400;
 
 export const QUALITIES = [
+  // { label: '8K', w: 7680, h: 4320, pixelated: false },
   { label: '4K', w: 3840, h: 2160, pixelated: false },
   { label: 'HQ', w: 1920, h: 1080, pixelated: false },
   { label: 'HD', w: 1280, h: 720, pixelated: true },

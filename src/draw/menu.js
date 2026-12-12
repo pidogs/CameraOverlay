@@ -7,10 +7,10 @@ import {
   COLOR_PRESETS,
   DEFAULT_STATE,
 } from '../constants.js';
-import { state, clock, interaction, markDirty } from '../state.js';
-import { ctx, colorInput, setBgColor, applyResolution } from '../canvas.js';
+import { state, stateVersion, clock, interaction, markDirty } from '../state.js';
+import { ctx as mainCtx, drawCanvas, colorInput, setBgColor, applyResolution } from '../canvas.js';
 import { FONTS, getDynamicFont, formatDynamicText } from '../fonts.js';
-import { registerHit, isHovered } from '../hit.js';
+import { registerHit as registerGlobalHit, isHovered } from '../hit.js';
 import { pad, roundRectPath } from './helpers.js';
 import {
   buildSettingsUrl,
@@ -18,6 +18,24 @@ import {
   applySettingsToState,
   saveSettingsNow,
 } from '../storage.js';
+
+// Offscreen menu cache (capped at 2x logical scale, shadowBlur-free) so timecode ticks at 8K
+// don't re-rasterize & blur a 4800x2696 menu every frame.
+const MENU_PAD = 6;
+const menuCanvas = document.createElement('canvas');
+const ctx = menuCanvas.getContext('2d');
+const cachedMenuHits = [];
+let lastMenuKey = '';
+let menuCacheGen = 0;
+
+function registerHit(region) {
+  cachedMenuHits.push(region);
+}
+
+export function invalidateMenuCache() {
+  menuCacheGen++;
+  lastMenuKey = '';
+}
 
 let copyFeedbackUntil = 0;
 let pasteFeedbackText = '';
@@ -119,85 +137,129 @@ export function drawHudMenu(hudColor, hudDim) {
   const mh = 674;
   const headerH = 64;
 
-  ctx.save();
-  // Translucent rounded HUD frame matching the exact stroke & radius of the viewfinder
-  ctx.fillStyle = 'rgba(0, 0, 0, 0.34)';
-  ctx.strokeStyle = hudColor;
-  ctx.lineWidth = 3.5;
-  roundRectPath(ctx, mx, my, mw, mh, 14);
-  ctx.fill();
-  ctx.stroke();
+  // Cap menu backing resolution at 2x logical (4K density) so 8K stays 120+ FPS
+  const scaleX = Math.min(2, drawCanvas.width / LOGICAL_W);
+  const scaleY = Math.min(2, drawCanvas.height / LOGICAL_H);
+  const pixelW = Math.max(1, Math.ceil((mw + MENU_PAD * 2) * scaleX));
+  const pixelH = Math.max(1, Math.ceil((mh + MENU_PAD * 2) * scaleY));
 
-  // Thin hairline header divider
-  ctx.strokeStyle = 'rgba(230, 247, 230, 0.32)';
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.moveTo(mx + 26, my + headerH);
-  ctx.lineTo(mx + mw - 26, my + headerH);
-  ctx.stroke();
+  const now = performance.now();
+  const fb = getMenuFeedbackState(now);
+  const walkSec =
+    state.menuView === 'battery'
+      ? Math.max(0, Math.ceil((state.walkTimeMinutes * 60_000 - clock.walkElapsedMs) / 1000))
+      : -1;
+  const menuKey = `${stateVersion}|${hudColor}|${fb}|${walkSec}|${openDropdown || ''}|${pixelW}x${pixelH}|${menuCacheGen}`;
 
-  // Header Title / Back
-  ctx.fillStyle = hudColor;
-  ctx.font = getDynamicFont(38, false);
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'middle';
+  if (menuKey !== lastMenuKey) {
+    lastMenuKey = menuKey;
+    if (menuCanvas.width !== pixelW || menuCanvas.height !== pixelH) {
+      menuCanvas.width = pixelW;
+      menuCanvas.height = pixelH;
+    }
 
-  if (state.menuView === 'main') {
-    ctx.fillText(formatDynamicText('Camera Menu'), mx + 34, my + headerH / 2 + 1);
-  } else {
-    const backHit = {
-      id: 'menu-back',
-      x: mx + 22,
-      y: my + 12,
-      w: 380,
-      h: headerH - 24,
+    cachedMenuHits.length = 0;
+
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, pixelW, pixelH);
+    ctx.setTransform(scaleX, 0, 0, scaleY, -(mx - MENU_PAD) * scaleX, -(my - MENU_PAD) * scaleY);
+
+    // Translucent rounded HUD frame matching the exact stroke & radius of the viewfinder
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.34)';
+    ctx.strokeStyle = hudColor;
+    ctx.lineWidth = 3.5;
+    roundRectPath(ctx, mx, my, mw, mh, 14);
+    ctx.fill();
+    ctx.stroke();
+
+    // Thin hairline header divider
+    ctx.strokeStyle = 'rgba(230, 247, 230, 0.32)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(mx + 26, my + headerH);
+    ctx.lineTo(mx + mw - 26, my + headerH);
+    ctx.stroke();
+
+    // Header Title / Back
+    ctx.fillStyle = hudColor;
+    ctx.font = getDynamicFont(38, false);
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+
+    if (state.menuView === 'main') {
+      ctx.fillText(formatDynamicText('Camera Menu'), mx + 34, my + headerH / 2 + 1);
+    } else {
+      const backHit = {
+        id: 'menu-back',
+        x: mx + 22,
+        y: my + 12,
+        w: 380,
+        h: headerH - 24,
+        onClick: () => {
+          state.menuView = 'main';
+        },
+      };
+      registerHit(backHit);
+      if (isHovered('menu-back')) {
+        ctx.fillStyle = 'rgba(230, 247, 230, 0.14)';
+        roundRectPath(ctx, backHit.x, backHit.y, backHit.w, backHit.h, 8);
+        ctx.fill();
+      }
+      ctx.fillStyle = hudColor;
+      ctx.fillText(formatDynamicText('◂ Battery Setup'), mx + 34, my + headerH / 2 + 1);
+    }
+
+    // Close [ ✕ ] rounded pill matching HUD icons
+    const closeHit = {
+      id: 'menu-close',
+      x: mx + mw - 74,
+      y: my + 10,
+      w: 44,
+      h: 44,
       onClick: () => {
-        state.menuView = 'main';
+        openDropdown = null;
+        state.menuOpen = false;
       },
     };
-    registerHit(backHit);
-    if (isHovered('menu-back')) {
-      ctx.fillStyle = 'rgba(230, 247, 230, 0.14)';
-      roundRectPath(ctx, backHit.x, backHit.y, backHit.w, backHit.h, 8);
-      ctx.fill();
-    }
+    registerHit(closeHit);
+    ctx.fillStyle = isHovered('menu-close') ? 'rgba(230, 247, 230, 0.2)' : 'transparent';
+    ctx.strokeStyle = hudColor;
+    ctx.lineWidth = 2.5;
+    roundRectPath(ctx, closeHit.x, closeHit.y, closeHit.w, closeHit.h, 8);
+    ctx.fill();
+    ctx.stroke();
+
     ctx.fillStyle = hudColor;
-    ctx.fillText(formatDynamicText('◂ Battery Setup'), mx + 34, my + headerH / 2 + 1);
-  }
+    ctx.font = getDynamicFont(28, false);
+    ctx.textAlign = 'center';
+    ctx.fillText('✕', closeHit.x + closeHit.w / 2, closeHit.y + closeHit.h / 2 + 1);
 
-  // Close [ ✕ ] rounded pill matching HUD icons
-  const closeHit = {
-    id: 'menu-close',
-    x: mx + mw - 74,
-    y: my + 10,
-    w: 44,
-    h: 44,
-    onClick: () => {
+    if (state.menuView === 'main') {
+      drawMainMenuRows(mx, my + headerH + 12, mw, hudColor, hudDim);
+    } else {
       openDropdown = null;
-      state.menuOpen = false;
-    },
-  };
-  registerHit(closeHit);
-  ctx.fillStyle = isHovered('menu-close') ? 'rgba(230, 247, 230, 0.2)' : 'transparent';
-  ctx.strokeStyle = hudColor;
-  ctx.lineWidth = 2.5;
-  roundRectPath(ctx, closeHit.x, closeHit.y, closeHit.w, closeHit.h, 8);
-  ctx.fill();
-  ctx.stroke();
+      drawBatterySubMenu(mx, my + headerH + 14, mw, hudColor, hudDim);
+    }
 
-  ctx.fillStyle = hudColor;
-  ctx.font = getDynamicFont(28, false);
-  ctx.textAlign = 'center';
-  ctx.fillText('✕', closeHit.x + closeHit.w / 2, closeHit.y + closeHit.h / 2 + 1);
-
-  if (state.menuView === 'main') {
-    drawMainMenuRows(mx, my + headerH + 12, mw, hudColor, hudDim);
-  } else {
-    openDropdown = null;
-    drawBatterySubMenu(mx, my + headerH + 14, mw, hudColor, hudDim);
+    ctx.restore();
   }
 
-  ctx.restore();
+  for (let i = 0; i < cachedMenuHits.length; i++) {
+    registerGlobalHit(cachedMenuHits[i]);
+  }
+
+  mainCtx.drawImage(
+    menuCanvas,
+    0,
+    0,
+    menuCanvas.width,
+    menuCanvas.height,
+    mx - MENU_PAD,
+    my - MENU_PAD,
+    menuCanvas.width / scaleX,
+    menuCanvas.height / scaleY
+  );
 }
 
 function drawHudRow({ id, x, y, w, h, label, valueText, trailingIcon, hudColor, onClick }) {
