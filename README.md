@@ -4,7 +4,7 @@ Interactive camera viewfinder overlay built with Canvas2D and WebGL2, designed f
 
 ## OBS Usage
 
-1. Open https://pidogs.github.io/cameraOverlay in your browser
+1. Open [https://pidogs.github.io/CameraOverlay](https://pidogs.github.io/CameraOverlay/) in your browser
 2. Open **MENU** in the HUD to configure your settings as desired
 3. Click **Copy Settings URL** to generate a shareable URL
 4. In OBS, add a **Browser Source** and paste the copied URL
